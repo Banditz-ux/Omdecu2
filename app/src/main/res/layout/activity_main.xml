@@ -116,4 +116,273 @@
                     android:text="Simpan" />
             </LinearLayout>
 
-            <!-- Lanjutkan dengan Bagian 2B di bawah ini -->
+                        <CheckBox
+                android:id="@+id/cbLiveClock"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Waktu Berjalan Otomatis (Live)"
+                android:textColor="#FFFFFF" />
+
+            <CheckBox
+                android:id="@+id/cbMotionSensor"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:checked="true"
+                android:text="Ikuti Sensor Gerak HP (Koordinat, Speed, Altitude &amp; Kompas)"
+                android:textColor="#FFFFFF" />
+
+            <EditText
+                android:id="@+id/etCustomDateTime"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="Tanggal &amp; Waktu (Senin, 30 November 2026 08:59:21)"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#888888" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <EditText
+                    android:id="@+id/etLat"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:hint="Latitude (-6.4061)"
+                    android:inputType="numberSigned|numberDecimal"
+                    android:textColor="#FFFFFF"
+                    android:textColorHint="#888888" />
+
+                <EditText
+                    android:id="@+id/etLng"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:hint="Longitude (107.4629)"
+                    android:inputType="numberSigned|numberDecimal"
+                    android:textColor="#FFFFFF"
+                    android:textColorHint="#888888" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <EditText
+                    android:id="@+id/etSpeed"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:hint="Speed (km/h)"
+                    android:inputType="numberDecimal"
+                    android:textColor="#FFFFFF"
+                    android:textColorHint="#888888" />
+
+                <EditText
+                    android:id="@+id/etAltitude"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:hint="Altitude (m)"
+                    android:inputType="numberSigned|numberDecimal"
+                    android:textColor="#FFFFFF"
+                    android:textColorHint="#888888" />
+            </LinearLayout>
+
+            <EditText
+                android:id="@+id/etStreet"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="Nama Jalan"
+                android:text="Jalan Kampung Baru Timur"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#888888" />
+
+            <EditText
+                android:id="@+id/etArea"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="Area / Kota"
+                android:text="Cikampek Kota"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#888888" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <EditText
+                    android:id="@+id/etAccuracy"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:hint="Akurasi (3,80)"
+                    android:text="3,80"
+                    android:textColor="#FFFFFF"
+                    android:textColorHint="#888888" />
+
+                <EditText
+                    android:id="@+id/etUserName"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:hint="Nama"
+                    android:text="Dery Kusuma Putra"
+                    android:textColor="#FFFFFF"
+                    android:textColorHint="#888888" />
+            </LinearLayout>
+
+            <Button
+                android:id="@+id/btnApplyManual"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Terapkan Data Manual" />
+
+            <!-- Posisi Cepat (6 Titik) + Drag -->
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Posisi Cepat (atau geser langsung dengan jari di foto)"
+                android:textColor="#FFD54F"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Posisi Teks"
+                android:textColor="#CCCCCC" />
+            <Spinner
+                android:id="@+id/spPosText"
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:background="#2C2C2C" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Posisi Maps"
+                android:textColor="#CCCCCC" />
+            <Spinner
+                android:id="@+id/spPosMap"
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:background="#2C2C2C" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Posisi Logo"
+                android:textColor="#CCCCCC" />
+            <Spinner
+                android:id="@+id/spPosLogo"
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:background="#2C2C2C" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Posisi Kompas"
+                android:textColor="#CCCCCC" />
+            <Spinner
+                android:id="@+id/spPosCompass"
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:background="#2C2C2C" />
+
+            <!-- Ukuran Teks -->
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Ukuran Teks"
+                android:textColor="#CCCCCC" />
+            <SeekBar
+                android:id="@+id/sbTextSize"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:max="24"
+                android:progress="14" />
+
+            <!-- Maps: Ukuran & Opacity -->
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Ukuran Maps (50% - 200%)"
+                android:textColor="#CCCCCC" />
+            <SeekBar
+                android:id="@+id/sbMapScale"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:max="150"
+                android:progress="50" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Opacity Maps"
+                android:textColor="#CCCCCC" />
+            <SeekBar
+                android:id="@+id/sbMapAlpha"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:max="100"
+                android:progress="100" />
+
+            <!-- Logo: Ukuran & Opacity -->
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Ukuran Logo (50% - 200%)"
+                android:textColor="#CCCCCC" />
+            <SeekBar
+                android:id="@+id/sbLogoScale"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:max="150"
+                android:progress="50" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Opacity Logo"
+                android:textColor="#CCCCCC" />
+            <SeekBar
+                android:id="@+id/sbLogoAlpha"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:max="100"
+                android:progress="100" />
+
+            <!-- Kompas: Ukuran & Opacity -->
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Ukuran Kompas (50% - 200%)"
+                android:textColor="#CCCCCC" />
+            <SeekBar
+                android:id="@+id/sbCompassScale"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:max="150"
+                android:progress="50" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Opacity Kompas"
+                android:textColor="#CCCCCC" />
+            <SeekBar
+                android:id="@+id/sbCompassAlpha"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:max="100"
+                android:progress="100" />
+        </LinearLayout>
+    </ScrollView>
+</androidx.constraintlayout.widget.ConstraintLayout>
+
