@@ -19,9 +19,6 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Setup Gradle Wrapper
-        run: gradle wrapper --gradle-version 8.7
-
       - name: Prepare Release Keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -54,13 +51,16 @@ jobs:
           echo "RELEASE_KEY_ALIAS=$ALIAS" >> $GITHUB_ENV
           echo "RELEASE_KEY_PASSWORD=$KEY_PASS" >> $GITHUB_ENV
 
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
-
       - name: Build Signed Release APK
         env:
           RELEASE_KEYSTORE_PATH: android-signing/release.jks
-        run: ./gradlew assembleRelease
+        run: |
+          if [ -f "./gradlew" ]; then
+            chmod +x gradlew
+            ./gradlew assembleRelease
+          else
+            gradle assembleRelease
+          fi
 
       - name: Clean up Keystore
         if: always()
@@ -71,4 +71,3 @@ jobs:
         with:
           name: FakeTimestampGallery-release-apk
           path: app/build/outputs/apk/release/*.apk
-          
