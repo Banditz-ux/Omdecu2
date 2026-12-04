@@ -15,7 +15,7 @@ object LicenseManager {
     private const val KEY_IS_VERIFIED = "is_verified"
 
     // Ganti dengan URL Web App Google Apps Script kamu
-    private const val SCRIPT_URL = "https://script.google.com/macros/s/GANTI_DENGAN_DEPLOYMENT_ID_KAMU/exec"
+    private const val SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxq2C8doVhq6DpLjENtMm0vTFUDooVuPLF-T7i8oCX5lv_vvWkX0vg7oDPp_ElNJ4jk/exec"
 
     private val executor = Executors.newSingleThreadExecutor()
 
