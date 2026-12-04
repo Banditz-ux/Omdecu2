@@ -22,12 +22,33 @@ jobs:
       - name: Setup Gradle Wrapper
         run: gradle wrapper --gradle-version 8.7
 
-      - name: Decode Release Keystore
+      - name: Prepare Release Keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
           mkdir -p android-signing
-          echo "$KEYSTORE_BASE64" | base64 -d > android-signing/release.jks
+          CLEAN_B64=$(echo "$KEYSTORE_BASE64" | tr -d '[:space:]')
+          if [ -n "$CLEAN_B64" ]; then
+            echo "$CLEAN_B64" | base64 -d > android-signing/release.jks
+          else
+            STORE_PASS="${RELEASE_STORE_PASSWORD:-android123}"
+            KEY_PASS="${RELEASE_KEY_PASSWORD:-android123}"
+            ALIAS="${RELEASE_KEY_ALIAS:-fakets_key}"
+            keytool -genkeypair \
+              -v \
+              -keystore android-signing/release.jks \
+              -alias "$ALIAS" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass "$STORE_PASS" \
+              -keypass "$KEY_PASS" \
+              -dname "CN=FakeTimestamp, OU=Mobile, O=Dev, L=Cikampek, S=JawaBarat, C=ID"
+          fi
+          ls -lh android-signing/release.jks
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
