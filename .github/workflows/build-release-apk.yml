@@ -25,18 +25,19 @@ jobs:
       - name: Prepare Release Keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
-          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
-          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          SECRET_STORE_PASS: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          SECRET_KEY_PASS: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
           mkdir -p android-signing
+          STORE_PASS="${SECRET_STORE_PASS:-android123}"
+          KEY_PASS="${SECRET_KEY_PASS:-android123}"
+          ALIAS="${SECRET_KEY_ALIAS:-fakets_key}"
+
           CLEAN_B64=$(echo "$KEYSTORE_BASE64" | tr -d '[:space:]')
           if [ -n "$CLEAN_B64" ]; then
             echo "$CLEAN_B64" | base64 -d > android-signing/release.jks
           else
-            STORE_PASS="${RELEASE_STORE_PASSWORD:-android123}"
-            KEY_PASS="${RELEASE_KEY_PASSWORD:-android123}"
-            ALIAS="${RELEASE_KEY_ALIAS:-fakets_key}"
             keytool -genkeypair \
               -v \
               -keystore android-signing/release.jks \
@@ -48,7 +49,10 @@ jobs:
               -keypass "$KEY_PASS" \
               -dname "CN=FakeTimestamp, OU=Mobile, O=Dev, L=Cikampek, S=JawaBarat, C=ID"
           fi
-          ls -lh android-signing/release.jks
+
+          echo "RELEASE_STORE_PASSWORD=$STORE_PASS" >> $GITHUB_ENV
+          echo "RELEASE_KEY_ALIAS=$ALIAS" >> $GITHUB_ENV
+          echo "RELEASE_KEY_PASSWORD=$KEY_PASS" >> $GITHUB_ENV
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
@@ -56,9 +60,6 @@ jobs:
       - name: Build Signed Release APK
         env:
           RELEASE_KEYSTORE_PATH: android-signing/release.jks
-          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
-          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
-          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: ./gradlew assembleRelease
 
       - name: Clean up Keystore
@@ -70,3 +71,4 @@ jobs:
         with:
           name: FakeTimestampGallery-release-apk
           path: app/build/outputs/apk/release/*.apk
+          
