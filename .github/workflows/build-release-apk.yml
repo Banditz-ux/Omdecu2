@@ -19,9 +19,6 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Setup Android SDK & Build Tools
-        uses: android-actions/setup-android@v3
-
       - name: Prepare Release Keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -55,60 +52,15 @@ jobs:
           echo "RELEASE_KEY_PASSWORD=$KEY_PASS" >> $GITHUB_ENV
 
       - name: Build Signed Release APK
+        env:
+          RELEASE_KEYSTORE_PATH: android-signing/release.jks
         run: |
-          set -e
-          BUILD_DIR="build/apk-release"
-          mkdir -p "$BUILD_DIR/res_compiled" "$BUILD_DIR/classes" "$BUILD_DIR/dex" "$BUILD_DIR/gen"
-
-          PLATFORM_JAR=$(find "$ANDROID_HOME/platforms" -name "android.jar" | sort | tail -n 1)
-          BUILD_TOOLS_DIR=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 | sort | tail -n 1)
-          AAPT2="$BUILD_TOOLS_DIR/aapt2"
-          D8="$BUILD_TOOLS_DIR/d8"
-          ZIPALIGN="$BUILD_TOOLS_DIR/zipalign"
-          APKSIGNER="$BUILD_TOOLS_DIR/apksigner"
-
-          if ! command -v kotlinc >/dev/null 2>&1; then
-            KOTLIN_VER="2.0.21"
-            curl -fsSL "https://github.com/JetBrains/kotlin/releases/download/v${KOTLIN_VER}/kotlin-compiler-${KOTLIN_VER}.zip" -o /tmp/kotlin.zip
-            unzip -q /tmp/kotlin.zip -d /tmp/kotlin-sdk
-            export PATH="/tmp/kotlin-sdk/kotlinc/bin:$PATH"
+          if [ -f "./gradlew" ]; then
+            chmod +x gradlew
+            ./gradlew assembleRelease
+          else
+            gradle assembleRelease
           fi
-
-          "$AAPT2" compile --dir app/src/main/res -o "$BUILD_DIR/res_compiled/"
-          "$AAPT2" link \
-            --proto-format \
-            -o "$BUILD_DIR/app-unsigned.apk" \
-            -I "$PLATFORM_JAR" \
-            --manifest app/src/main/AndroidManifest.xml \
-            --java "$BUILD_DIR/gen" \
-            "$BUILD_DIR/res_compiled/"*.flat
-
-          find "$BUILD_DIR/gen" -name "*.java" > "$BUILD_DIR/java_sources.txt"
-          if [ -s "$BUILD_DIR/java_sources.txt" ]; then
-            javac -source 17 -target 17 -cp "$PLATFORM_JAR" -d "$BUILD_DIR/classes" @"$BUILD_DIR/java_sources.txt"
-          fi
-
-          find app/src/main/java -name "*.kt" > "$BUILD_DIR/kt_sources.txt"
-          kotlinc \
-            -jvm-target 17 \
-            -classpath "$PLATFORM_JAR:$BUILD_DIR/classes" \
-            -d "$BUILD_DIR/classes" \
-            @"$BUILD_DIR/kt_sources.txt"
-
-          "$D8" --min-api 24 --lib "$PLATFORM_JAR" --output "$BUILD_DIR/dex" "$BUILD_DIR/classes"
-
-          cp "$BUILD_DIR/app-unsigned.apk" "$BUILD_DIR/app-with-dex.apk"
-          (cd "$BUILD_DIR/dex" && zip -q -u "../app-with-dex.apk" classes*.dex)
-
-          mkdir -p app/build/outputs/apk/release
-          "$ZIPALIGN" -f -p 4 "$BUILD_DIR/app-with-dex.apk" "$BUILD_DIR/app-aligned.apk"
-          "$APKSIGNER" sign \
-            --ks android-signing/release.jks \
-            --ks-key-alias "$RELEASE_KEY_ALIAS" \
-            --ks-pass "pass:$RELEASE_STORE_PASSWORD" \
-            --key-pass "pass:$RELEASE_KEY_PASSWORD" \
-            --out "app/build/outputs/apk/release/FakeTimestampGallery-release.apk" \
-            "$BUILD_DIR/app-aligned.apk"
 
       - name: Clean up Keystore
         if: always()
