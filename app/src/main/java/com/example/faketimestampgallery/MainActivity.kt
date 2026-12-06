@@ -53,6 +53,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private var areaText = "Cikampek Kota"
     private var ownerText = "Dery Kusuma Putra"
 
+    private var currentVideoUri: Uri? = null
+
     private var lastAccelTs = 0L
     private val rotationMatrix = FloatArray(9)
     private val orientationAngles = FloatArray(3)
@@ -71,18 +73,51 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     private val clockRunnable = object : Runnable {
         override fun run() {
+            var changed = false
+
             if (binding.cbLiveClock.isChecked) {
                 binding.etCustomDateTime.setText(indoDateFormatter.format(Date()))
+                changed = true
+            }
+
+            if (binding.cbAutoCoords.isChecked) {
+                val rad = Math.toRadians(azimuthDeg.toDouble())
+                val stepMeters = 1.5
+                lat += (stepMeters / 111_320.0) * cos(rad)
+                lng += (stepMeters / (111_320.0 * cos(Math.toRadians(lat)))) * sin(rad)
+                if (speedKmh < 5.0) speedKmh = 5.4
+                syncInputsFromState()
+                changed = true
+            }
+
+            if (changed) {
                 refreshOverlayText()
             }
             handler.postDelayed(this, 1000L)
         }
     }
 
-    private val pickPhotoLauncher = registerForActivityResult(
+    private val pickMediaLauncher = registerForActivityResult(
         ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
-        uri?.let { binding.ivGalleryPhoto.setImageURI(it) }
+        if (uri == null) return@registerForActivityResult
+        val mime = contentResolver.getType(uri) ?: ""
+        if (mime.startsWith("video/")) {
+            currentVideoUri = uri
+            binding.ivGalleryPhoto.visibility = View.GONE
+            binding.vvGalleryVideo.visibility = View.VISIBLE
+            binding.vvGalleryVideo.setVideoURI(uri)
+            binding.vvGalleryVideo.setOnPreparedListener { mp ->
+                mp.isLooping = true
+                binding.vvGalleryVideo.start()
+            }
+        } else {
+            currentVideoUri = null
+            binding.vvGalleryVideo.stopPlayback()
+            binding.vvGalleryVideo.visibility = View.GONE
+            binding.ivGalleryPhoto.visibility = View.VISIBLE
+            binding.ivGalleryPhoto.setImageURI(uri)
+        }
     }
 
     private val pickLogoLauncher = registerForActivityResult(
@@ -162,10 +197,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     }
 
     private fun setupPositionControls() {
-        bindPositionSpinner(binding.spPosText, binding.tvOverlayInfo, defaultIndex = 5)      // Bawah Kanan
-        bindPositionSpinner(binding.spPosMap, binding.mapOverlay, defaultIndex = 3)         // Bawah Kiri
-        bindPositionSpinner(binding.spPosLogo, binding.ivLogoOverlay, defaultIndex = 0)     // Atas Kiri
-        bindPositionSpinner(binding.spPosCompass, binding.compassOverlay, defaultIndex = 2) // Atas Kanan
+        bindPositionSpinner(binding.spPosText, binding.tvOverlayInfo, defaultIndex = 5)
+        bindPositionSpinner(binding.spPosMap, binding.mapOverlay, defaultIndex = 3)
+        bindPositionSpinner(binding.spPosLogo, binding.ivLogoOverlay, defaultIndex = 0)
+        bindPositionSpinner(binding.spPosCompass, binding.compassOverlay, defaultIndex = 2)
     }
 
     private fun bindPositionSpinner(spinner: Spinner, targetView: View, defaultIndex: Int) {
@@ -246,9 +281,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             }
         }
     }
-    // Lanjutkan dengan Bagian 4B di bawah ini
-    private fun setupControls() {
-        binding.btnPickPhoto.setOnClickListener { pickPhotoLauncher.launch("image/*") }
+        private fun setupControls() {
+        binding.btnPickPhoto.setOnClickListener { pickMediaLauncher.launch("*/*") }
         binding.btnPickLogo.setOnClickListener { pickLogoLauncher.launch("image/*") }
         binding.btnSaveResult.setOnClickListener { saveCanvasToGallery() }
 
@@ -380,6 +414,35 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 
     private fun saveCanvasToGallery() {
+        val activeVideo = currentVideoUri
+        if (binding.vvGalleryVideo.visibility == View.VISIBLE && activeVideo != null) {
+            binding.btnSaveResult.isEnabled = false
+            val overlays = listOf(
+                binding.tvOverlayInfo,
+                binding.mapOverlay,
+                binding.ivLogoOverlay,
+                binding.compassOverlay
+            )
+            VideoExporter.exportOverlayVideo(
+                context = this,
+                videoUri = activeVideo,
+                overlayViews = overlays,
+                onProgress = { msg ->
+                    runOnUiThread {
+                        binding.btnSaveResult.text = msg
+                    }
+                },
+                onFinished = { _, message ->
+                    runOnUiThread {
+                        binding.btnSaveResult.isEnabled = true
+                        binding.btnSaveResult.text = "Simpan"
+                        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                    }
+                }
+            )
+            return
+        }
+
         val view = binding.canvasContainer
         if (view.width <= 0 || view.height <= 0) return
 
@@ -407,6 +470,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     override fun onResume() {
         super.onResume()
+        if (binding.vvGalleryVideo.visibility == View.VISIBLE) {
+            binding.vvGalleryVideo.start()
+        }
         handler.post(clockRunnable)
         sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)?.also {
             sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_UI)
@@ -418,6 +484,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     override fun onPause() {
         super.onPause()
+        if (binding.vvGalleryVideo.visibility == View.VISIBLE) {
+            binding.vvGalleryVideo.pause()
+        }
         handler.removeCallbacks(clockRunnable)
         sensorManager.unregisterListener(this)
     }
