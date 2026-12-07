@@ -6,7 +6,6 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
@@ -37,7 +36,11 @@ class TimestampMapOverlayView @JvmOverloads constructor(
     private val pinBitmap: Bitmap? by lazy { loadPinBitmapFromAssets() }
     private val tileCache = ConcurrentHashMap<String, Bitmap>()
     private val loadingKeys = ConcurrentHashMap<String, Boolean>()
-    private val diskCacheDir = File(context.cacheDir, "map_tiles").apply { mkdirs() }
+    private val diskCacheDir = File(context.cacheDir, "osm_tiles_v3").apply {
+        File(context.cacheDir, "map_tiles").deleteRecursively()
+        File(context.cacheDir, "osm_tiles_v2").deleteRecursively()
+        mkdirs()
+    }
     private val tileExecutor = Executors.newFixedThreadPool(3)
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -47,29 +50,35 @@ class TimestampMapOverlayView @JvmOverloads constructor(
     }
 
     private val roadPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#FFFFFF")
+        color = Color.WHITE
         style = Paint.Style.STROKE
         strokeWidth = 6f
     }
 
+    private val badgeBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#D9FFFFFF")
+        style = Paint.Style.FILL
+    }
+
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#3C4043")
+        color = Color.parseColor("#202124")
         textSize = 18f
         isFakeBoldText = true
     }
 
     private val subLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#5F6368")
+        color = Color.parseColor("#3C4043")
         textSize = 15f
+        isFakeBoldText = true
     }
 
     private val tilePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         isFilterBitmap = true
     }
 
-    private val googleLogoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val mapBadgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#4285F4")
-        textSize = 21f
+        textSize = 20f
         isFakeBoldText = true
     }
 
@@ -111,23 +120,27 @@ class TimestampMapOverlayView @JvmOverloads constructor(
                         tileCache[key] = bmp
                         mainHandler.post { invalidate() }
                         return@execute
+                    } else {
+                        diskFile.delete()
                     }
                 }
 
-                // Gunakan Carto Voyager / OSM tile server agar peta jalan & area terlihat jelas seperti peta umum
-                val urlStr = "https://a.basemaps.cartocdn.com/rastertiles/voyager/$z/$x/$y.png"
+                val urlStr = "https://tile.openstreetmap.org/$z/$x/$y.png"
                 val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 5000
-                    readTimeout = 5000
-                    setRequestProperty("User-Agent", "FakeTimestampGallery/1.0 (Android)")
+                    connectTimeout = 6000
+                    readTimeout = 6000
+                    setRequestProperty("User-Agent", "FakeTimestampGalleryApp/1.0 (Android)")
                 }
-                conn.inputStream.use { input ->
-                    val bytes = input.readBytes()
-                    diskFile.writeBytes(bytes)
-                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                    if (bmp != null) {
-                        tileCache[key] = bmp
-                        mainHandler.post { invalidate() }
+
+                if (conn.responseCode == HttpURLConnection.HTTP_OK) {
+                    conn.inputStream.use { input ->
+                        val bytes = input.readBytes()
+                        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                        if (bmp != null) {
+                            diskFile.writeBytes(bytes)
+                            tileCache[key] = bmp
+                            mainHandler.post { invalidate() }
+                        }
                     }
                 }
                 conn.disconnect()
@@ -184,11 +197,8 @@ class TimestampMapOverlayView @JvmOverloads constructor(
         }
 
         if (!drewAnyTile) {
-            // Fallback grid jalan ringan saat tile masih memuat / offline
             canvas.drawLine(0f, h * 0.35f, w, h * 0.65f, roadPaint)
             canvas.drawLine(w * 0.65f, 0f, w * 0.75f, h, roadPaint)
-            canvas.drawText(subLabel, 14f, h * 0.52f, labelPaint)
-            canvas.drawText(streetLabel, 14f, h * 0.72f, subLabelPaint)
         }
 
         // Pin merah penanda koordinat tepat di tengah peta
@@ -202,7 +212,31 @@ class TimestampMapOverlayView @JvmOverloads constructor(
             canvas.drawBitmap(pin, null, RectF(left, top, left + pinW, top + pinH), tilePaint)
         }
 
-        canvas.drawText("Map", 12f, h - 12f, googleLogoPaint)
+        // Label nama jalan & area/alamat agar selalu terbaca di peta
+        val areaShort = subLabel.take(26)
+        val streetShort = streetLabel.take(28)
+        if (areaShort.isNotBlank()) {
+            val textW = labelPaint.measureText(areaShort).coerceAtMost(w - 24f)
+            canvas.drawRoundRect(
+                RectF(10f, 10f, 18f + textW, 34f),
+                6f,
+                6f,
+                badgeBgPaint
+            )
+            canvas.drawText(areaShort, 14f, 28f, labelPaint)
+        }
+        if (streetShort.isNotBlank()) {
+            val textW = subLabelPaint.measureText(streetShort).coerceAtMost(w - 24f)
+            canvas.drawRoundRect(
+                RectF(10f, 38f, 18f + textW, 58f),
+                6f,
+                6f,
+                badgeBgPaint
+            )
+            canvas.drawText(streetShort, 14f, 52f, subLabelPaint)
+        }
+
+        canvas.drawText("Map", 12f, h - 12f, mapBadgePaint)
     }
 
     override fun onDetachedFromWindow() {
