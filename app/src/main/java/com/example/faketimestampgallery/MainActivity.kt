@@ -133,6 +133,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
         sensorManager = getSystemService(SENSOR_SERVICE) as SensorManager
 
+        binding.tvOverlayInfo.elevation = 10f
+        binding.mapOverlay.elevation = 10f
+        binding.ivLogoOverlay.elevation = 10f
+        binding.compassOverlay.elevation = 10f
+
         setupPositionControls()
         setupFreeDragControls()
         setupControls()
@@ -167,7 +172,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
         val dialog = AlertDialog.Builder(this)
             .setTitle("Aktivasi Lisensi")
-            .setMessage("$infoMessage\n\nDevice ID: $devId")
+            .setMessage("$infoMessage\n\nDevice ID:$devId")
             .setView(input)
             .setCancelable(false)
             .setPositiveButton("Aktifkan", null)
