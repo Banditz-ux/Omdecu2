@@ -193,7 +193,6 @@ class TimestampMapOverlayView @JvmOverloads constructor(
     private fun drawProceduralStreetMap(canvas: Canvas, w: Float, h: Float) {
         canvas.drawRect(0f, 0f, w, h, bgPaint)
 
-        // Offset bergeser mengikuti koordinat lat/lng secara nyata
         val shiftX = ((lng - 107.4629) * 4200.0).toFloat()
         val shiftY = ((-lat - 6.4061) * 4200.0).toFloat()
 
@@ -205,28 +204,26 @@ class TimestampMapOverlayView @JvmOverloads constructor(
         canvas.save()
         canvas.translate(ox, oy)
 
-        // Blok bangunan & taman kecil di sela jalan
         var gx = -cellW
         var colIdx = 0
         while (gx < w + cellW * 2f) {
-            var gy = -cellH
+            var yBlock = -cellH
             var rowIdx = 0
-            while (gy < h + cellH * 2f) {
+            while (yBlock < h + cellH * 2f) {
                 val pad = 12f
-                val box = RectF(gx + pad, gy + pad, gx + cellW - pad, gy + cellH - pad)
+                val box = RectF(gx + pad, yBlock + pad, gx + cellW - pad, yBlock + cellH - pad)
                 if ((colIdx + rowIdx) % 5 == 0) {
                     canvas.drawRoundRect(box, 10f, 10f, parkPaint)
                 } else {
                     canvas.drawRoundRect(box, 8f, 8f, blockPaint)
                 }
-                gy += cellH
+                yBlock += cellH
                 rowIdx++
             }
             gx += cellW
             colIdx++
         }
 
-        // Jalan lingkungan (putih dengan garis tepi)
         gx = -cellW
         while (gx < w + cellW * 2f) {
             canvas.drawLine(gx, -cellH, gx, h + cellH * 2f, minorRoadBorderPaint)
@@ -234,14 +231,13 @@ class TimestampMapOverlayView @JvmOverloads constructor(
             gx += cellW
         }
 
-        gy = -cellH
-        while (gy < h + cellH * 2f) {
-            canvas.drawLine(-cellW, gy, w + cellW * 2f, gy, minorRoadBorderPaint)
-            canvas.drawLine(-cellW, gy, w + cellW * 2f, gy, minorRoadFillPaint)
-            gy += cellH
+        var yRoad = -cellH
+        while (yRoad < h + cellH * 2f) {
+            canvas.drawLine(-cellW, yRoad, w + cellW * 2f, yRoad, minorRoadBorderPaint)
+            canvas.drawLine(-cellW, yRoad, w + cellW * 2f, yRoad, minorRoadFillPaint)
+            yRoad += cellH
         }
 
-        // Jalan utama (kuning keemasan) yang ikut bergeser sesuai koordinat
         val majorHorizY = h * 0.68f + (shiftY % (h * 0.5f)) - (h * 0.25f)
         val majorVertX = w * 0.72f + (shiftX % (w * 0.5f)) - (w * 0.25f)
 
@@ -251,7 +247,6 @@ class TimestampMapOverlayView @JvmOverloads constructor(
         canvas.drawLine(majorVertX, -cellH, majorVertX, h + cellH * 2f, majorRoadBorderPaint)
         canvas.drawLine(majorVertX, -cellH, majorVertX, h + cellH * 2f, majorRoadFillPaint)
 
-        // Tulisan nama jalan di atas garis jalan utama
         val roadText = streetLabel.take(24)
         if (roadText.isNotBlank()) {
             canvas.drawText(roadText, 16f, (majorHorizY - 8f).coerceIn(48f, h - 24f), roadNamePaint)
@@ -266,10 +261,8 @@ class TimestampMapOverlayView @JvmOverloads constructor(
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
 
-        // Selalu gambar peta jalan & blok agar tidak pernah kosong
         drawProceduralStreetMap(canvas, w, h)
 
-        // Coba timpa dengan tile peta asli bila berhasil diunduh
         val tileSize = 256f
         val centerTileX = lonToTileX(lng, zoom)
         val centerTileY = latToTileY(lat, zoom)
@@ -303,7 +296,6 @@ class TimestampMapOverlayView @JvmOverloads constructor(
             }
         }
 
-        // Pin merah penanda koordinat tepat di tengah peta
         val pin = pinBitmap
         if (pin != null && !pin.isRecycled) {
             val pinH = min(w, h) * 0.42f
@@ -314,7 +306,6 @@ class TimestampMapOverlayView @JvmOverloads constructor(
             canvas.drawBitmap(pin, null, RectF(left, top, left + pinW, top + pinH), tilePaint)
         }
 
-        // Badge alamat/wilayah & jalan di pojok peta
         val areaShort = subLabel.take(26)
         val streetShort = streetLabel.take(28)
         if (areaShort.isNotBlank()) {
