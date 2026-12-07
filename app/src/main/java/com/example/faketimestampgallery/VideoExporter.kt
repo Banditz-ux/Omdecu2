@@ -14,16 +14,26 @@ import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.view.View
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.nio.ByteBuffer
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 
 object VideoExporter {
 
     private val executor = Executors.newSingleThreadExecutor()
+
+    private data class OverlaySnapshot(
+        val bitmap: Bitmap,
+        val destRect: Rect
+    )
 
     fun exportOverlayVideo(
         context: Context,
@@ -33,44 +43,55 @@ object VideoExporter {
         onFinished: (Boolean, String) -> Unit
     ) {
         executor.execute {
-            val tempRawMp4 = File(context.cacheDir, "raw_overlay_${System.currentTimeMillis()}.mp4")
-            val tempFinalMp4 = File(context.cacheDir, "final_overlay_${System.currentTimeMillis()}.mp4")
+            val stamp = System.currentTimeMillis()
+            val tempRawMp4 = File(context.cacheDir, "raw_overlay_$stamp.mp4")
+            val tempFinalMp4 = File(context.cacheDir, "final_overlay_$stamp.mp4")
 
             var retriever: MediaMetadataRetriever? = null
             var encoder: MediaCodec? = null
             var muxer: MediaMuxer? = null
             var pfd: ParcelFileDescriptor? = null
+            var muxerStarted = false
+            val snapshots = mutableListOf<OverlaySnapshot>()
 
             try {
-                onProgress("Menyiapkan ekspor video...")
+                onProgress("Menyiapkan video...")
 
                 retriever = MediaMetadataRetriever().apply {
                     setDataSource(context, videoUri)
                 }
 
-                val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-                val rawWidth = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 1280
-                val rawHeight = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 720
-                val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+                val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    ?.toLongOrNull() ?: 0L
+                val rawWidth = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+                    ?.toIntOrNull() ?: 1280
+                val rawHeight = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+                    ?.toIntOrNull() ?: 720
+                val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+                    ?.toIntOrNull() ?: 0
 
                 val isRotated90or270 = rotation == 90 || rotation == 270
                 val orientedW = if (isRotated90or270) rawHeight else rawWidth
                 val orientedH = if (isRotated90or270) rawWidth else rawHeight
 
-                // Batasi resolusi maksimal agar proses di HP tetap cepat & stabil, pastikan kelipatan 2
-                val maxDim = 1280
-                val scaleRatio = minOf(1f, maxDim.toFloat() / maxOf(orientedW, orientedH).toFloat())
-                val outW = ((orientedW * scaleRatio).toInt() / 2) * 2
-                val outH = ((orientedH * scaleRatio).toInt() / 2) * 2
+                val maxDim = 960
+                val scaleRatio = minOf(1f, maxDim.toFloat() / maxOf(orientedW, orientedH).coerceAtLeast(1).toFloat())
+                val outW = (((orientedW * scaleRatio).toInt()) / 2) * 2
+                val outH = (((orientedH * scaleRatio).toInt()) / 2) * 2
 
-                val fps = 24
+                if (outW < 16 || outH < 16) {
+                    throw IllegalStateException("Resolusi video tidak valid (${rawWidth}x${rawHeight})")
+                }
+
+                val fps = 20
                 val frameIntervalUs = 1_000_000L / fps
-                val totalFrames = ((durationMs / 1000.0) * fps).toInt().coerceAtLeast(1)
+                val safeDurationMs = durationMs.coerceIn(500L, 120_000L)
+                val totalFrames = ((safeDurationMs / 1000.0) * fps).toInt().coerceAtLeast(1)
 
                 val mimeType = MediaFormat.MIMETYPE_VIDEO_AVC
                 val format = MediaFormat.createVideoFormat(mimeType, outW, outH).apply {
                     setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                    setInteger(MediaFormat.KEY_BIT_RATE, 3_500_000)
+                    setInteger(MediaFormat.KEY_BIT_RATE, 2_500_000)
                     setInteger(MediaFormat.KEY_FRAME_RATE, fps)
                     setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
                 }
@@ -82,49 +103,54 @@ object VideoExporter {
                 encoder.start()
 
                 muxer = MediaMuxer(tempRawMp4.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-                var videoTrackIndex = -1
-                var muxerStarted = false
 
-                // Ambil snapshot bitmap overlay di UI thread
-                val overlaySnapshots = captureOverlaySnapshots(context, overlayViews, outW, outH)
+                snapshots.addAll(captureOverlaySnapshots(context, overlayViews, outW, outH))
 
                 val bufferInfo = MediaCodec.BufferInfo()
                 val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
+                var lastValidFrame: Bitmap? = null
 
                 for (frameIdx in 0 until totalFrames) {
                     val timeUs = frameIdx * frameIntervalUs
-                    val frameBitmap = retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                    val decoded = retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                    if (decoded != null) {
+                        lastValidFrame?.recycle()
+                        lastValidFrame = decoded
+                    }
 
                     val surfaceCanvas = inputSurface.lockCanvas(null)
                     try {
                         surfaceCanvas.drawRect(0f, 0f, outW.toFloat(), outH.toFloat(), bgPaint)
-                        if (frameBitmap != null) {
-                            drawAspectFit(surfaceCanvas, frameBitmap, outW, outH)
-                            frameBitmap.recycle()
+                        val frameToDraw = lastValidFrame
+                        if (frameToDraw != null && !frameToDraw.isRecycled) {
+                            drawAspectFit(surfaceCanvas, frameToDraw, outW, outH)
                         }
-                        for (snap in overlaySnapshots) {
-                            surfaceCanvas.drawBitmap(snap.bitmap, null, snap.destRect, null)
+                        for (snap in snapshots) {
+                            if (!snap.bitmap.isRecycled) {
+                                surfaceCanvas.drawBitmap(snap.bitmap, null, snap.destRect, null)
+                            }
                         }
                     } finally {
                         inputSurface.unlockCanvasAndPost(surfaceCanvas)
                     }
 
-                    drainEncoder(encoder, muxer, bufferInfo, false) { trackIdx ->
-                        videoTrackIndex = trackIdx
+                    drainEncoder(encoder, muxer, bufferInfo, false, muxerStarted) {
                         muxerStarted = true
                     }
 
-                    if (frameIdx % 12 == 0) {
+                    if (frameIdx % 8 == 0) {
                         val pct = ((frameIdx + 1) * 100) / totalFrames
-                        onProgress("Merender video: $pct%")
+                        onProgress("Render $pct%")
                     }
                 }
 
                 encoder.signalEndOfInputStream()
-                drainEncoder(encoder, muxer, bufferInfo, true) { trackIdx ->
-                    videoTrackIndex = trackIdx
+                drainEncoder(encoder, muxer, bufferInfo, true, muxerStarted) {
                     muxerStarted = true
                 }
+
+                lastValidFrame?.recycle()
+                lastValidFrame = null
 
                 encoder.stop()
                 encoder.release()
@@ -140,60 +166,62 @@ object VideoExporter {
                 retriever.release()
                 retriever = null
 
-                for (snap in overlaySnapshots) {
-                    snap.bitmap.recycle()
+                for (snap in snapshots) {
+                    if (!snap.bitmap.isRecycled) snap.bitmap.recycle()
+                }
+                snapshots.clear()
+
+                if (!tempRawMp4.exists() || tempRawMp4.length() == 0L) {
+                    throw IllegalStateException("Hasil render video kosong")
                 }
 
-                onProgress("Menggabungkan audio...")
+                onProgress("Menyimpan...")
                 val hasAudio = muxAudioFromOriginal(context, videoUri, tempRawMp4, tempFinalMp4)
-                val sourceToSave = if (hasAudio && tempFinalMp4.exists() && tempFinalMp4.length() > 0) {
+                val sourceToSave = if (hasAudio && tempFinalMp4.exists() && tempFinalMp4.length() > 0L) {
                     tempFinalMp4
                 } else {
                     tempRawMp4
                 }
 
-                onProgress("Menyimpan ke Galeri...")
                 val values = ContentValues().apply {
-                    put(MediaStore.Video.Media.DISPLAY_NAME, "FakeTS_${System.currentTimeMillis()}.mp4")
+                    put(MediaStore.Video.Media.DISPLAY_NAME, "FakeTS_$stamp.mp4")
                     put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
                     put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/FakeTimestampGallery")
                 }
 
                 val outUri = context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
-                if (outUri != null) {
-                    pfd = context.contentResolver.openFileDescriptor(outUri, "w")
-                    if (pfd != null) {
-                        java.io.FileInputStream(sourceToSave).use { input ->
-                            java.io.FileOutputStream(pfd.fileDescriptor).use { output ->
-                                input.copyTo(output)
-                            }
-                        }
-                        onFinished(true, "Video tersimpan ke Galeri (Movies/FakeTimestampGallery)")
-                    } else {
-                        onFinished(false, "Gagal membuka file tujuan di Galeri")
+                    ?: throw IllegalStateException("Gagal membuat file di MediaStore")
+
+                pfd = context.contentResolver.openFileDescriptor(outUri, "w")
+                    ?: throw IllegalStateException("Gagal membuka akses tulis file")
+
+                FileInputStream(sourceToSave).use { input ->
+                    FileOutputStream(pfd.fileDescriptor).use { output ->
+                        input.copyTo(output)
                     }
-                } else {
-                    onFinished(false, "Gagal membuat entri video di Galeri")
                 }
+
+                onFinished(true, "Video tersimpan ke Galeri (Movies/FakeTimestampGallery)")
             } catch (e: Exception) {
-                onFinished(false, "Gagal ekspor video: ${e.message}")
+                val detail = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+                onFinished(false, "Gagal ekspor video: $detail")
             } finally {
                 try { pfd?.close() } catch (_: Exception) {}
+                try {
+                    if (muxerStarted) muxer?.stop()
+                } catch (_: Exception) {}
+                try { muxer?.release() } catch (_: Exception) {}
                 try { encoder?.stop() } catch (_: Exception) {}
                 try { encoder?.release() } catch (_: Exception) {}
-                try { muxer?.stop() } catch (_: Exception) {}
-                try { muxer?.release() } catch (_: Exception) {}
                 try { retriever?.release() } catch (_: Exception) {}
+                for (snap in snapshots) {
+                    try { if (!snap.bitmap.isRecycled) snap.bitmap.recycle() } catch (_: Exception) {}
+                }
                 tempRawMp4.delete()
                 tempFinalMp4.delete()
             }
         }
     }
-
-    private data class OverlaySnapshot(
-        val bitmap: Bitmap,
-        val destRect: Rect
-    )
 
     private fun captureOverlaySnapshots(
         context: Context,
@@ -202,10 +230,9 @@ object VideoExporter {
         outH: Int
     ): List<OverlaySnapshot> {
         val result = mutableListOf<OverlaySnapshot>()
-        val latch = java.util.concurrent.CountDownLatch(1)
+        val latch = CountDownLatch(1)
 
-        val mainHandler = android.os.Handler(context.mainLooper)
-        mainHandler.post {
+        Handler(Looper.getMainLooper()).post {
             try {
                 for (v in views) {
                     if (v.visibility != View.VISIBLE || v.width <= 0 || v.height <= 0 || v.alpha <= 0.01f) {
@@ -219,10 +246,15 @@ object VideoExporter {
                     val c = Canvas(bmp)
                     v.draw(c)
 
-                    val left = ((v.x / parentW) * outW).toInt()
-                    val top = ((v.y / parentH) * outH).toInt()
                     val scaledW = ((v.width * v.scaleX / parentW) * outW).toInt().coerceAtLeast(1)
                     val scaledH = ((v.height * v.scaleY / parentH) * outH).toInt().coerceAtLeast(1)
+
+                    // Pusatkan skala sesuai titik tengah view di layar
+                    val centerXRatio = ((v.x + v.width / 2f) / parentW).coerceIn(0f, 1f)
+                    val centerYRatio = ((v.y + v.height / 2f) / parentH).coerceIn(0f, 1f)
+
+                    val left = ((centerXRatio * outW) - scaledW / 2f).toInt().coerceIn(0, (outW - scaledW).coerceAtLeast(0))
+                    val top = ((centerYRatio * outH) - scaledH / 2f).toInt().coerceIn(0, (outH - scaledH).coerceAtLeast(0))
 
                     result.add(OverlaySnapshot(bmp, Rect(left, top, left + scaledW, top + scaledH)))
                 }
@@ -242,10 +274,10 @@ object VideoExporter {
         val drawH: Int
         if (srcRatio > dstRatio) {
             drawW = dstW
-            drawH = (dstW / srcRatio).toInt()
+            drawH = (dstW / srcRatio).toInt().coerceAtLeast(1)
         } else {
             drawH = dstH
-            drawW = (dstH * srcRatio).toInt()
+            drawW = (dstH * srcRatio).toInt().coerceAtLeast(1)
         }
         val left = (dstW - drawW) / 2
         val top = (dstH - drawH) / 2
@@ -257,12 +289,11 @@ object VideoExporter {
         muxer: MediaMuxer,
         bufferInfo: MediaCodec.BufferInfo,
         endOfStream: Boolean,
-        onTrackAdded: (Int) -> Unit
+        alreadyStarted: Boolean,
+        onTrackAdded: () -> Unit
     ) {
-        if (endOfStream) {
-            encoder.signalEndOfInputStream()
-        }
-        var trackIndex = -1
+        var started = alreadyStarted
+        var videoTrack = if (started) 0 else -1
         while (true) {
             val outIndex = encoder.dequeueOutputBuffer(bufferInfo, 10_000L)
             when {
@@ -270,16 +301,19 @@ object VideoExporter {
                     if (!endOfStream) break
                 }
                 outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                    trackIndex = muxer.addTrack(encoder.outputFormat)
-                    muxer.start()
-                    onTrackAdded(trackIndex)
+                    if (!started) {
+                        videoTrack = muxer.addTrack(encoder.outputFormat)
+                        muxer.start()
+                        started = true
+                        onTrackAdded()
+                    }
                 }
                 outIndex >= 0 -> {
                     val encodedData: ByteBuffer? = encoder.getOutputBuffer(outIndex)
-                    if (encodedData != null && bufferInfo.size > 0) {
+                    if (encodedData != null && bufferInfo.size > 0 && started) {
                         encodedData.position(bufferInfo.offset)
                         encodedData.limit(bufferInfo.offset + bufferInfo.size)
-                        muxer.writeSampleData(trackIndex.coerceAtLeast(0), encodedData, bufferInfo)
+                        muxer.writeSampleData(videoTrack.coerceAtLeast(0), encodedData, bufferInfo)
                     }
                     encoder.releaseOutputBuffer(outIndex, false)
                     if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
@@ -318,9 +352,8 @@ object VideoExporter {
 
             muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
 
-            val videoTrackSrc = 0
-            videoExtractor.selectTrack(videoTrackSrc)
-            val videoFormat = videoExtractor.getTrackFormat(videoTrackSrc)
+            videoExtractor.selectTrack(0)
+            val videoFormat = videoExtractor.getTrackFormat(0)
             val muxVideoTrack = muxer.addTrack(videoFormat)
 
             audioExtractor.selectTrack(audioTrackSrc)
@@ -328,7 +361,7 @@ object VideoExporter {
 
             muxer.start()
 
-            val buffer = ByteBuffer.allocate(1024 * 1024)
+            val buffer = ByteBuffer.allocate(512 * 1024)
             val info = MediaCodec.BufferInfo()
 
             while (true) {
