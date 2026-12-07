@@ -30,45 +30,84 @@ class TimestampMapOverlayView @JvmOverloads constructor(
     private var lat: Double = -6.4061
     private var lng: Double = 107.4629
     private var zoom: Int = 16
-    private var streetLabel: String = "Jl. Kampung Baru Timur"
-    private var subLabel: String = "Cikampek"
+    private var streetLabel: String = "Blok A7 no.63c"
+    private var subLabel: String = "Kosambi Karawang"
 
     private val pinBitmap: Bitmap? by lazy { loadPinBitmapFromAssets() }
     private val tileCache = ConcurrentHashMap<String, Bitmap>()
     private val loadingKeys = ConcurrentHashMap<String, Boolean>()
-    private val diskCacheDir = File(context.cacheDir, "osm_tiles_v3").apply {
+    private val diskCacheDir = File(context.cacheDir, "osm_tiles_v4").apply {
         File(context.cacheDir, "map_tiles").deleteRecursively()
         File(context.cacheDir, "osm_tiles_v2").deleteRecursively()
+        File(context.cacheDir, "osm_tiles_v3").deleteRecursively()
         mkdirs()
     }
-    private val tileExecutor = Executors.newFixedThreadPool(3)
+    private val tileExecutor = Executors.newFixedThreadPool(2)
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#EFECE6")
+        color = Color.parseColor("#F1EFEA")
         style = Paint.Style.FILL
     }
 
-    private val roadPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val blockPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#E5E1D8")
+        style = Paint.Style.FILL
+    }
+
+    private val parkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#D8EAD2")
+        style = Paint.Style.FILL
+    }
+
+    private val minorRoadBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#CFCAC0")
+        style = Paint.Style.STROKE
+        strokeWidth = 9f
+        strokeCap = Paint.Cap.ROUND
+    }
+
+    private val minorRoadFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         style = Paint.Style.STROKE
         strokeWidth = 6f
+        strokeCap = Paint.Cap.ROUND
+    }
+
+    private val majorRoadBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#D59B2D")
+        style = Paint.Style.STROKE
+        strokeWidth = 13f
+        strokeCap = Paint.Cap.ROUND
+    }
+
+    private val majorRoadFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#FCE08B")
+        style = Paint.Style.STROKE
+        strokeWidth = 9f
+        strokeCap = Paint.Cap.ROUND
     }
 
     private val badgeBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#D9FFFFFF")
+        color = Color.parseColor("#EBFFFFFF")
         style = Paint.Style.FILL
+    }
+
+    private val roadNamePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#3C4043")
+        textSize = 15f
+        isFakeBoldText = true
     }
 
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#202124")
-        textSize = 18f
+        textSize = 17f
         isFakeBoldText = true
     }
 
     private val subLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#3C4043")
-        textSize = 15f
+        textSize = 14f
         isFakeBoldText = true
     }
 
@@ -127,9 +166,9 @@ class TimestampMapOverlayView @JvmOverloads constructor(
 
                 val urlStr = "https://tile.openstreetmap.org/$z/$x/$y.png"
                 val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 6000
-                    readTimeout = 6000
-                    setRequestProperty("User-Agent", "FakeTimestampGalleryApp/1.0 (Android)")
+                    connectTimeout = 4000
+                    readTimeout = 4000
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) FakeTimestampApp/1.0")
                 }
 
                 if (conn.responseCode == HttpURLConnection.HTTP_OK) {
@@ -151,18 +190,89 @@ class TimestampMapOverlayView @JvmOverloads constructor(
         }
     }
 
+    private fun drawProceduralStreetMap(canvas: Canvas, w: Float, h: Float) {
+        canvas.drawRect(0f, 0f, w, h, bgPaint)
+
+        // Offset bergeser mengikuti koordinat lat/lng secara nyata
+        val shiftX = ((lng - 107.4629) * 4200.0).toFloat()
+        val shiftY = ((-lat - 6.4061) * 4200.0).toFloat()
+
+        val cellW = 140f
+        val cellH = 140f
+        val ox = ((shiftX % cellW) + cellW) % cellW - cellW
+        val oy = ((shiftY % cellH) + cellH) % cellH - cellH
+
+        canvas.save()
+        canvas.translate(ox, oy)
+
+        // Blok bangunan & taman kecil di sela jalan
+        var gx = -cellW
+        var colIdx = 0
+        while (gx < w + cellW * 2f) {
+            var gy = -cellH
+            var rowIdx = 0
+            while (gy < h + cellH * 2f) {
+                val pad = 12f
+                val box = RectF(gx + pad, gy + pad, gx + cellW - pad, gy + cellH - pad)
+                if ((colIdx + rowIdx) % 5 == 0) {
+                    canvas.drawRoundRect(box, 10f, 10f, parkPaint)
+                } else {
+                    canvas.drawRoundRect(box, 8f, 8f, blockPaint)
+                }
+                gy += cellH
+                rowIdx++
+            }
+            gx += cellW
+            colIdx++
+        }
+
+        // Jalan lingkungan (putih dengan garis tepi)
+        gx = -cellW
+        while (gx < w + cellW * 2f) {
+            canvas.drawLine(gx, -cellH, gx, h + cellH * 2f, minorRoadBorderPaint)
+            canvas.drawLine(gx, -cellH, gx, h + cellH * 2f, minorRoadFillPaint)
+            gx += cellW
+        }
+
+        gy = -cellH
+        while (gy < h + cellH * 2f) {
+            canvas.drawLine(-cellW, gy, w + cellW * 2f, gy, minorRoadBorderPaint)
+            canvas.drawLine(-cellW, gy, w + cellW * 2f, gy, minorRoadFillPaint)
+            gy += cellH
+        }
+
+        // Jalan utama (kuning keemasan) yang ikut bergeser sesuai koordinat
+        val majorHorizY = h * 0.68f + (shiftY % (h * 0.5f)) - (h * 0.25f)
+        val majorVertX = w * 0.72f + (shiftX % (w * 0.5f)) - (w * 0.25f)
+
+        canvas.drawLine(-cellW, majorHorizY, w + cellW * 2f, majorHorizY, majorRoadBorderPaint)
+        canvas.drawLine(-cellW, majorHorizY, w + cellW * 2f, majorHorizY, majorRoadFillPaint)
+
+        canvas.drawLine(majorVertX, -cellH, majorVertX, h + cellH * 2f, majorRoadBorderPaint)
+        canvas.drawLine(majorVertX, -cellH, majorVertX, h + cellH * 2f, majorRoadFillPaint)
+
+        // Tulisan nama jalan di atas garis jalan utama
+        val roadText = streetLabel.take(24)
+        if (roadText.isNotBlank()) {
+            canvas.drawText(roadText, 16f, (majorHorizY - 8f).coerceIn(48f, h - 24f), roadNamePaint)
+        }
+
+        canvas.restore()
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
 
-        canvas.drawRect(0f, 0f, w, h, bgPaint)
+        // Selalu gambar peta jalan & blok agar tidak pernah kosong
+        drawProceduralStreetMap(canvas, w, h)
 
+        // Coba timpa dengan tile peta asli bila berhasil diunduh
         val tileSize = 256f
         val centerTileX = lonToTileX(lng, zoom)
         val centerTileY = latToTileY(lat, zoom)
-
         val centerGridX = floor(centerTileX).toInt()
         val centerGridY = floor(centerTileY).toInt()
 
@@ -170,8 +280,6 @@ class TimestampMapOverlayView @JvmOverloads constructor(
         val offsetY = (h * 0.5f) - ((centerTileY - centerGridY) * tileSize).toFloat()
 
         val maxTiles = 1 shl zoom
-        var drewAnyTile = false
-
         val minTx = floor((0f - offsetX) / tileSize).toInt()
         val maxTx = floor((w - offsetX) / tileSize).toInt()
         val minTy = floor((0f - offsetY) / tileSize).toInt()
@@ -189,16 +297,10 @@ class TimestampMapOverlayView @JvmOverloads constructor(
 
                 if (cached != null && !cached.isRecycled) {
                     canvas.drawBitmap(cached, null, dst, tilePaint)
-                    drewAnyTile = true
                 } else {
                     fetchTileAsync(zoom, wrappedX, ty, key)
                 }
             }
-        }
-
-        if (!drewAnyTile) {
-            canvas.drawLine(0f, h * 0.35f, w, h * 0.65f, roadPaint)
-            canvas.drawLine(w * 0.65f, 0f, w * 0.75f, h, roadPaint)
         }
 
         // Pin merah penanda koordinat tepat di tengah peta
@@ -212,7 +314,7 @@ class TimestampMapOverlayView @JvmOverloads constructor(
             canvas.drawBitmap(pin, null, RectF(left, top, left + pinW, top + pinH), tilePaint)
         }
 
-        // Label nama jalan & area/alamat agar selalu terbaca di peta
+        // Badge alamat/wilayah & jalan di pojok peta
         val areaShort = subLabel.take(26)
         val streetShort = streetLabel.take(28)
         if (areaShort.isNotBlank()) {
