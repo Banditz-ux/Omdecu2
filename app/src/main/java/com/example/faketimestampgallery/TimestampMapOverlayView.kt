@@ -8,10 +8,20 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
+import android.os.Handler
+import android.os.Looper
 import android.util.AttributeSet
 import android.view.View
-import kotlin.math.abs
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.ln
 import kotlin.math.min
+import kotlin.math.tan
 
 class TimestampMapOverlayView @JvmOverloads constructor(
     context: Context,
@@ -20,73 +30,52 @@ class TimestampMapOverlayView @JvmOverloads constructor(
 
     private var lat: Double = -6.4061
     private var lng: Double = 107.4629
+    private var zoom: Int = 16
     private var streetLabel: String = "Jl. Kampung Baru Timur"
     private var subLabel: String = "Cikampek"
 
     private val pinBitmap: Bitmap? by lazy { loadPinBitmapFromAssets() }
+    private val tileCache = ConcurrentHashMap<String, Bitmap>()
+    private val loadingKeys = ConcurrentHashMap<String, Boolean>()
+    private val diskCacheDir = File(context.cacheDir, "map_tiles").apply { mkdirs() }
+    private val tileExecutor = Executors.newFixedThreadPool(3)
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#F4F2ED")
+        color = Color.parseColor("#EFECE6")
         style = Paint.Style.FILL
     }
 
-    private val blockPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#E9E6DF")
-        style = Paint.Style.FILL
-    }
-
-    private val minorRoadOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#D5D2CA")
+    private val roadPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#FFFFFF")
         style = Paint.Style.STROKE
-        strokeWidth = 7f
-        strokeCap = Paint.Cap.ROUND
+        strokeWidth = 6f
     }
 
-    private val minorRoadFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        style = Paint.Style.STROKE
-        strokeWidth = 4.5f
-        strokeCap = Paint.Cap.ROUND
-    }
-
-    private val majorRoadOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#D8A93A")
-        style = Paint.Style.STROKE
-        strokeWidth = 10f
-        strokeCap = Paint.Cap.ROUND
-    }
-
-    private val majorRoadFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#FCE08B")
-        style = Paint.Style.STROKE
-        strokeWidth = 7f
-        strokeCap = Paint.Cap.ROUND
-    }
-
-    private val roadLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#4A4D52")
-        textSize = 18f
-    }
-
-    private val areaLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#3C4043")
-        textSize = 21f
+        textSize = 18f
         isFakeBoldText = true
     }
 
-    private val pinPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val subLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#5F6368")
+        textSize = 15f
+    }
+
+    private val tilePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         isFilterBitmap = true
     }
 
     private val googleLogoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#4285F4")
-        textSize = 22f
+        textSize = 21f
         isFakeBoldText = true
     }
 
     fun setLocation(lat: Double, lng: Double, street: String? = null, area: String? = null) {
-        this.lat = lat
-        this.lng = lng
+        this.lat = lat.coerceIn(-85.0511, 85.0511)
+        this.lng = ((lng + 180.0) % 360.0 + 360.0) % 360.0 - 180.0
         if (!street.isNullOrBlank()) streetLabel = street
         if (!area.isNullOrBlank()) subLabel = area
         invalidate()
@@ -95,42 +84,57 @@ class TimestampMapOverlayView @JvmOverloads constructor(
     private fun loadPinBitmapFromAssets(): Bitmap? {
         return try {
             context.assets.open("pin_marker.png").use { stream ->
-                val raw = BitmapFactory.decodeStream(stream) ?: return null
-                val mutable = raw.copy(Bitmap.Config.ARGB_8888, true)
-                if (mutable != raw) raw.recycle()
-
-                // Crop area tengah tempat pin merah berada lalu hapus warna latar terang/krem di sekitarnya
-                val cropLeft = (mutable.width * 0.08f).toInt().coerceAtLeast(0)
-                val cropTop = (mutable.height * 0.16f).toInt().coerceAtLeast(0)
-                val cropW = (mutable.width * 0.84f).toInt().coerceAtLeast(1).coerceAtMost(mutable.width - cropLeft)
-                val cropH = (mutable.height * 0.78f).toInt().coerceAtLeast(1).coerceAtMost(mutable.height - cropTop)
-
-                val cropped = Bitmap.createBitmap(mutable, cropLeft, cropTop, cropW, cropH)
-                if (cropped != mutable) mutable.recycle()
-
-                val pixels = IntArray(cropW * cropH)
-                cropped.getPixels(pixels, 0, cropW, 0, 0, cropW, cropH)
-
-                for (i in pixels.indices) {
-                    val c = pixels[i]
-                    val r = Color.red(c)
-                    val g = Color.green(c)
-                    val b = Color.blue(c)
-                    // Jika bukan nuansa merah pin, jadikan transparan
-                    val isReddish = r > 125 && (r - g) > 45 && (r - b) > 45
-                    if (!isReddish) {
-                        val brightness = (r + g + b) / 3
-                        if (brightness > 140 || abs(r - g) < 35) {
-                            pixels[i] = Color.TRANSPARENT
-                        }
-                    }
-                }
-
-                cropped.setPixels(pixels, 0, cropW, 0, 0, cropW, cropH)
-                cropped
+                BitmapFactory.decodeStream(stream)
             }
         } catch (_: Exception) {
             null
+        }
+    }
+
+    private fun lonToTileX(lonDeg: Double, z: Int): Double {
+        return ((lonDeg + 180.0) / 360.0) * (1 shl z)
+    }
+
+    private fun latToTileY(latDeg: Double, z: Int): Double {
+        val latRad = Math.toRadians(latDeg)
+        return (1.0 - ln(tan(latRad) + 1.0 / cos(latRad)) / Math.PI) / 2.0 * (1 shl z)
+    }
+
+    private fun fetchTileAsync(z: Int, x: Int, y: Int, key: String) {
+        if (loadingKeys.putIfAbsent(key, true) != null) return
+        tileExecutor.execute {
+            try {
+                val diskFile = File(diskCacheDir, "${z}_${x}_${y}.png")
+                if (diskFile.exists() && diskFile.length() > 0L) {
+                    val bmp = BitmapFactory.decodeFile(diskFile.absolutePath)
+                    if (bmp != null) {
+                        tileCache[key] = bmp
+                        mainHandler.post { invalidate() }
+                        return@execute
+                    }
+                }
+
+                // Gunakan Carto Voyager / OSM tile server agar peta jalan & area terlihat jelas seperti peta umum
+                val urlStr = "https://a.basemaps.cartocdn.com/rastertiles/voyager/$z/$x/$y.png"
+                val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 5000
+                    readTimeout = 5000
+                    setRequestProperty("User-Agent", "FakeTimestampGallery/1.0 (Android)")
+                }
+                conn.inputStream.use { input ->
+                    val bytes = input.readBytes()
+                    diskFile.writeBytes(bytes)
+                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    if (bmp != null) {
+                        tileCache[key] = bmp
+                        mainHandler.post { invalidate() }
+                    }
+                }
+                conn.disconnect()
+            } catch (_: Exception) {
+            } finally {
+                loadingKeys.remove(key)
+            }
         }
     }
 
@@ -142,67 +146,67 @@ class TimestampMapOverlayView @JvmOverloads constructor(
 
         canvas.drawRect(0f, 0f, w, h, bgPaint)
 
-        val rawOffsetX = ((lng - 107.4629) * 3500.0).toFloat()
-        val rawOffsetY = ((-lat - 6.4061) * 3500.0).toFloat()
-        val offsetX = (rawOffsetX % (w * 0.6f)).let {
-            if (it > w * 0.3f) it - w * 0.6f else if (it < -w * 0.3f) it + w * 0.6f else it
+        val tileSize = 256f
+        val centerTileX = lonToTileX(lng, zoom)
+        val centerTileY = latToTileY(lat, zoom)
+
+        val centerGridX = floor(centerTileX).toInt()
+        val centerGridY = floor(centerTileY).toInt()
+
+        val offsetX = (w * 0.5f) - ((centerTileX - centerGridX) * tileSize).toFloat()
+        val offsetY = (h * 0.5f) - ((centerTileY - centerGridY) * tileSize).toFloat()
+
+        val maxTiles = 1 shl zoom
+        var drewAnyTile = false
+
+        val minTx = floor((0f - offsetX) / tileSize).toInt()
+        val maxTx = floor((w - offsetX) / tileSize).toInt()
+        val minTy = floor((0f - offsetY) / tileSize).toInt()
+        val maxTy = floor((h - offsetY) / tileSize).toInt()
+
+        for (tx in minTx..maxTx) {
+            val wrappedX = ((tx % maxTiles) + maxTiles) % maxTiles
+            for (ty in minTy..maxTy) {
+                if (ty < 0 || ty >= maxTiles) continue
+                val key = "${zoom}_${wrappedX}_${ty}"
+                val cached = tileCache[key]
+                val left = offsetX + tx * tileSize
+                val top = offsetY + ty * tileSize
+                val dst = RectF(left, top, left + tileSize, top + tileSize)
+
+                if (cached != null && !cached.isRecycled) {
+                    canvas.drawBitmap(cached, null, dst, tilePaint)
+                    drewAnyTile = true
+                } else {
+                    fetchTileAsync(zoom, wrappedX, ty, key)
+                }
+            }
         }
-        val offsetY = (rawOffsetY % (h * 0.6f)).let {
-            if (it > h * 0.3f) it - h * 0.6f else if (it < -h * 0.3f) it + h * 0.6f else it
+
+        if (!drewAnyTile) {
+            // Fallback grid jalan ringan saat tile masih memuat / offline
+            canvas.drawLine(0f, h * 0.35f, w, h * 0.65f, roadPaint)
+            canvas.drawLine(w * 0.65f, 0f, w * 0.75f, h, roadPaint)
+            canvas.drawText(subLabel, 14f, h * 0.52f, labelPaint)
+            canvas.drawText(streetLabel, 14f, h * 0.72f, subLabelPaint)
         }
 
-        canvas.save()
-        canvas.translate(offsetX, offsetY)
-
-        canvas.drawRect(RectF(w * 0.12f, h * 0.14f, w * 0.42f, h * 0.36f), blockPaint)
-        canvas.drawRect(RectF(w * 0.56f, h * 0.22f, w * 0.88f, h * 0.52f), blockPaint)
-        canvas.drawRect(RectF(w * 0.16f, h * 0.58f, w * 0.46f, h * 0.82f), blockPaint)
-
-        drawRoad(canvas, w * 0.08f, h * 0.65f, w * 0.62f, h * 0.32f, minorRoadOutlinePaint, minorRoadFillPaint)
-        drawRoad(canvas, w * 0.55f, h * 0.18f, w * 0.44f, h * 0.88f, minorRoadOutlinePaint, minorRoadFillPaint)
-        drawRoad(canvas, w * 0.05f, h * 0.28f, w * 0.48f, h * 0.44f, minorRoadOutlinePaint, minorRoadFillPaint)
-
-        drawRoad(canvas, w * 0.0f, h * 0.72f, w * 0.95f, h * 0.92f, majorRoadOutlinePaint, majorRoadFillPaint)
-        drawRoad(canvas, w * 0.72f, h * 0.0f, w * 0.84f, h * 1.0f, majorRoadOutlinePaint, majorRoadFillPaint)
-
-        canvas.save()
-        canvas.rotate(-24f, w * 0.24f, h * 0.50f)
-        canvas.drawText(streetLabel, w * 0.12f, h * 0.50f, roadLabelPaint)
-        canvas.restore()
-
-        canvas.drawText(subLabel, w * 0.24f, h * 0.68f, areaLabelPaint)
-
-        canvas.save()
-        canvas.rotate(14f, w * 0.36f, h * 0.84f)
-        canvas.drawText("Jl. Raya Pantura", w * 0.22f, h * 0.84f, roadLabelPaint)
-        canvas.restore()
-
-        canvas.restore()
-
-        // Gambar pin dari aset pin_marker.png tepat di tengah peta
+        // Pin merah penanda koordinat tepat di tengah peta
         val pin = pinBitmap
         if (pin != null && !pin.isRecycled) {
-            val pinH = min(w, h) * 0.44f
+            val pinH = min(w, h) * 0.42f
             val aspect = pin.width.toFloat() / pin.height.coerceAtLeast(1).toFloat()
             val pinW = pinH * aspect
             val left = (w - pinW) * 0.5f
             val top = (h - pinH) * 0.46f
-            canvas.drawBitmap(pin, null, RectF(left, top, left + pinW, top + pinH), pinPaint)
+            canvas.drawBitmap(pin, null, RectF(left, top, left + pinW, top + pinH), tilePaint)
         }
 
-        canvas.drawText("Google", 12f, h - 12f, googleLogoPaint)
+        canvas.drawText("Map", 12f, h - 12f, googleLogoPaint)
     }
 
-    private fun drawRoad(
-        canvas: Canvas,
-        x1: Float,
-        y1: Float,
-        x2: Float,
-        y2: Float,
-        outlinePaint: Paint,
-        fillPaint: Paint
-    ) {
-        canvas.drawLine(x1, y1, x2, y2, outlinePaint)
-        canvas.drawLine(x1, y1, x2, y2, fillPaint)
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        tileExecutor.shutdownNow()
     }
 }
