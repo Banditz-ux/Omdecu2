@@ -104,7 +104,15 @@ object VideoExporter {
 
                 muxer = MediaMuxer(tempRawMp4.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
 
-                snapshots.addAll(captureOverlaySnapshots(context, overlayViews, outW, outH))
+                snapshots.addAll(
+                    captureOverlaySnapshotsAlignedToVideo(
+                        context = context,
+                        views = overlayViews,
+                        outW = outW,
+                        outH = outH,
+                        videoAspect = orientedW.toFloat() / orientedH.coerceAtLeast(1).toFloat()
+                    )
+                )
 
                 val bufferInfo = MediaCodec.BufferInfo()
                 val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
@@ -223,11 +231,12 @@ object VideoExporter {
         }
     }
 
-    private fun captureOverlaySnapshots(
+    private fun captureOverlaySnapshotsAlignedToVideo(
         context: Context,
         views: List<View>,
         outW: Int,
-        outH: Int
+        outH: Int,
+        videoAspect: Float
     ): List<OverlaySnapshot> {
         val result = mutableListOf<OverlaySnapshot>()
         val latch = CountDownLatch(1)
@@ -241,20 +250,37 @@ object VideoExporter {
                     val parent = v.parent as? View ?: continue
                     val parentW = parent.width.coerceAtLeast(1).toFloat()
                     val parentH = parent.height.coerceAtLeast(1).toFloat()
+                    val parentAspect = parentW / parentH
+
+                    // Hitung area video aktual di dalam canvasContainer agar posisi teks/maps/kompas pas di video
+                    val vidLeftPx: Float
+                    val vidTopPx: Float
+                    val vidWpx: Float
+                    val vidHpx: Float
+                    if (videoAspect > parentAspect) {
+                        vidWpx = parentW
+                        vidHpx = parentW / videoAspect
+                        vidLeftPx = 0f
+                        vidTopPx = (parentH - vidHpx) * 0.5f
+                    } else {
+                        vidHpx = parentH
+                        vidWpx = parentH * videoAspect
+                        vidLeftPx = (parentW - vidWpx) * 0.5f
+                        vidTopPx = 0f
+                    }
 
                     val bmp = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
                     val c = Canvas(bmp)
                     v.draw(c)
 
-                    val scaledW = ((v.width * v.scaleX / parentW) * outW).toInt().coerceAtLeast(1)
-                    val scaledH = ((v.height * v.scaleY / parentH) * outH).toInt().coerceAtLeast(1)
+                    val scaledW = ((v.width * v.scaleX / vidWpx) * outW).toInt().coerceAtLeast(1)
+                    val scaledH = ((v.height * v.scaleY / vidHpx) * outH).toInt().coerceAtLeast(1)
 
-                    // Pusatkan skala sesuai titik tengah view di layar
-                    val centerXRatio = ((v.x + v.width / 2f) / parentW).coerceIn(0f, 1f)
-                    val centerYRatio = ((v.y + v.height / 2f) / parentH).coerceIn(0f, 1f)
+                    val centerXInVideo = ((v.x + v.width * 0.5f - vidLeftPx) / vidWpx).coerceIn(0f, 1f)
+                    val centerYInVideo = ((v.y + v.height * 0.5f - vidTopPx) / vidHpx).coerceIn(0f, 1f)
 
-                    val left = ((centerXRatio * outW) - scaledW / 2f).toInt().coerceIn(0, (outW - scaledW).coerceAtLeast(0))
-                    val top = ((centerYRatio * outH) - scaledH / 2f).toInt().coerceIn(0, (outH - scaledH).coerceAtLeast(0))
+                    val left = ((centerXInVideo * outW) - scaledW * 0.5f).toInt().coerceIn(0, (outW - scaledW).coerceAtLeast(0))
+                    val top = ((centerYInVideo * outH) - scaledH * 0.5f).toInt().coerceIn(0, (outH - scaledH).coerceAtLeast(0))
 
                     result.add(OverlaySnapshot(bmp, Rect(left, top, left + scaledW, top + scaledH)))
                 }
