@@ -9,6 +9,7 @@ import android.graphics.RectF
 import android.util.AttributeSet
 import android.view.View
 import kotlin.math.min
+import kotlin.math.sqrt
 
 class TimestampMapOverlayView @JvmOverloads constructor(
     context: Context,
@@ -82,8 +83,9 @@ class TimestampMapOverlayView @JvmOverloads constructor(
     private val pinBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#A8180E")
         style = Paint.Style.STROKE
-        strokeWidth = 2.5f
+        strokeWidth = 2.2f
         strokeJoin = Paint.Join.ROUND
+        strokeCap = Paint.Cap.ROUND
     }
 
     private val pinHolePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -113,11 +115,14 @@ class TimestampMapOverlayView @JvmOverloads constructor(
 
         canvas.drawRect(0f, 0f, w, h, bgPaint)
 
-        // Peta bergeser mengikuti perubahan koordinat secara berkelanjutan
         val rawOffsetX = ((lng - 107.4629) * 3500.0).toFloat()
         val rawOffsetY = ((-lat - 6.4061) * 3500.0).toFloat()
-        val offsetX = (rawOffsetX % (w * 0.6f)).let { if (it > w * 0.3f) it - w * 0.6f else if (it < -w * 0.3f) it + w * 0.6f else it }
-        val offsetY = (rawOffsetY % (h * 0.6f)).let { if (it > h * 0.3f) it - h * 0.6f else if (it < -h * 0.3f) it + h * 0.6f else it }
+        val offsetX = (rawOffsetX % (w * 0.6f)).let {
+            if (it > w * 0.3f) it - w * 0.6f else if (it < -w * 0.3f) it + w * 0.6f else it
+        }
+        val offsetY = (rawOffsetY % (h * 0.6f)).let {
+            if (it > h * 0.3f) it - h * 0.6f else if (it < -h * 0.3f) it + h * 0.6f else it
+        }
 
         canvas.save()
         canvas.translate(offsetX, offsetY)
@@ -147,38 +152,38 @@ class TimestampMapOverlayView @JvmOverloads constructor(
 
         canvas.restore()
 
-        // Pin merah bentuk tetesan air seperti contoh gambar
+        // Pin tetesan air yang simetris & mulus
         val cx = w * 0.50f
-        val cy = h * 0.48f
-        val r = min(w, h) * 0.11f
-        val tipY = cy + r * 2.05f
+        val cy = h * 0.45f
+        val r = min(w, h) * 0.115f
+        val tipY = cy + r * 2.1f
 
         canvas.drawOval(
-            RectF(cx - r * 0.55f, tipY - r * 0.14f, cx + r * 0.55f, tipY + r * 0.22f),
+            RectF(cx - r * 0.45f, tipY - r * 0.08f, cx + r * 0.45f, tipY + r * 0.22f),
             pinShadowPaint
         )
 
+        // Titik singgung garis singgung dari ujung lancip (cx, tipY) ke lingkaran (cx, cy, r)
+        val dy = tipY - cy
+        val sinTheta = r / dy
+        val cosTheta = sqrt((1f - sinTheta * sinTheta).coerceAtLeast(0.01f))
+        val tanX = r * cosTheta
+        val tanY = cy + r * sinTheta
+
+        val startDeg = Math.toDegrees(Math.atan2((tanY - cy).toDouble(), (-tanX).toDouble())).toFloat()
+        val sweepDeg = 360f - 2f * (startDeg - 180f)
+
         val dropPath = Path().apply {
-            // Setengah lingkaran atas
-            addArc(RectF(cx - r, cy - r, cx + r, cy + r), 165f, 210f)
-            // Sisi kanan melengkung ke ujung tetesan bawah
-            cubicTo(
-                cx + r * 0.96f, cy + r * 1.15f,
-                cx + r * 0.22f, cy + r * 1.65f,
-                cx, tipY
-            )
-            // Sisi kiri melengkung kembali ke pangkal kubah
-            cubicTo(
-                cx - r * 0.22f, cy + r * 1.65f,
-                cx - r * 0.96f, cy + r * 1.15f,
-                cx - r * 0.965f, cy + r * 0.258f
-            )
+            moveTo(cx, tipY)
+            quadTo(cx + tanX * 1.02f, (tanY + tipY) * 0.53f, cx + tanX, tanY)
+            arcTo(RectF(cx - r, cy - r, cx + r, cy + r), startDeg, -sweepDeg, false)
+            quadTo(cx - tanX * 1.02f, (tanY + tipY) * 0.53f, cx, tipY)
             close()
         }
 
         canvas.drawPath(dropPath, pinBodyPaint)
         canvas.drawPath(dropPath, pinBorderPaint)
-        canvas.drawCircle(cx, cy - r * 0.05f, r * 0.36f, pinHolePaint)
+        canvas.drawCircle(cx, cy, r * 0.35f, pinHolePaint)
 
         canvas.drawText("Google", 12f, h - 12f, googleLogoPaint)
     }
