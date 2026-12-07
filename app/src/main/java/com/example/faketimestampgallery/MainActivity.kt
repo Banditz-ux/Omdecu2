@@ -11,10 +11,12 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.location.Geocoder
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -39,8 +41,10 @@ import com.example.faketimestampgallery.databinding.ActivityMainBinding
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 
 class MainActivity : AppCompatActivity(), SensorEventListener, LocationListener {
@@ -59,6 +63,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener, LocationListener 
     private var streetText = "Jalan Kampung Baru Timur"
     private var areaText = "Cikampek Kota"
     private var ownerText = "Dery Kusuma Putra"
+
+    private var lastGeocodedLat = Double.NaN
+    private var lastGeocodedLng = Double.NaN
+    private val geocodeExecutor = Executors.newSingleThreadExecutor()
 
     private var currentVideoUri: Uri? = null
     private var liveClockMillis: Long = System.currentTimeMillis()
@@ -173,6 +181,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener, LocationListener 
 
         syncInputsFromState()
         refreshOverlayText()
+        reverseGeocodeLocation(lat, lng, force = true)
         enforceLicenseGate()
     }
 
@@ -314,7 +323,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener, LocationListener 
             }
         }
     }
-        private fun setupControls() {
+    private fun setupControls() {
         binding.btnPickPhoto.setOnClickListener { pickMediaLauncher.launch("*/*") }
         binding.btnPickLogo.setOnClickListener { pickLogoLauncher.launch("image/*") }
         binding.btnSaveResult.setOnClickListener { saveCanvasToGallery() }
@@ -349,6 +358,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener, LocationListener 
             isEditingDateText = false
             syncInputsFromState()
             refreshOverlayText()
+            reverseGeocodeLocation(lat, lng, force = true)
             Toast.makeText(this, "Data fake diterapkan (waktu & koordinat tetap hidup)", Toast.LENGTH_SHORT).show()
         }
 
@@ -382,6 +392,60 @@ class MainActivity : AppCompatActivity(), SensorEventListener, LocationListener 
         binding.sbCompassAlpha.setOnSeekBarChangeListener(simpleSeekBar { progress ->
             binding.compassOverlay.alpha = progress / 100f
         })
+    }
+
+    private fun reverseGeocodeLocation(targetLat: Double, targetLng: Double, force: Boolean = false) {
+        if (!force && !lastGeocodedLat.isNaN() && !lastGeocodedLng.isNaN()) {
+            val movedDeg = hypot(targetLat - lastGeocodedLat, targetLng - lastGeocodedLng)
+            if (movedDeg < 0.0025) return
+        }
+        lastGeocodedLat = targetLat
+        lastGeocodedLng = targetLng
+
+        geocodeExecutor.execute {
+            try {
+                if (!Geocoder.isPresent()) return@execute
+                val geocoder = Geocoder(this, Locale("id", "ID"))
+
+                @Suppress("DEPRECATION")
+                val addresses = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    var resultList: List<android.location.Address>? = null
+                    val latch = java.util.concurrent.CountDownLatch(1)
+                    geocoder.getFromLocation(targetLat, targetLng, 1) { list ->
+                        resultList = list
+                        latch.countDown()
+                    }
+                    latch.await(3, java.util.concurrent.TimeUnit.SECONDS)
+                    resultList
+                } else {
+                    geocoder.getFromLocation(targetLat, targetLng, 1)
+                }
+
+                val addr = addresses?.firstOrNull() ?: return@execute
+                val roadCandidate = listOfNotNull(
+                    addr.thoroughfare?.takeIf { it.isNotBlank() },
+                    addr.subThoroughfare?.takeIf { it.isNotBlank() }
+                ).joinToString(" ").ifBlank {
+                    addr.featureName?.takeIf { it.isNotBlank() } ?: streetText
+                }
+
+                val areaCandidate = listOfNotNull(
+                    addr.locality?.takeIf { it.isNotBlank() },
+                    addr.subAdminArea?.takeIf { it.isNotBlank() }
+                ).distinct().joinToString(" ").ifBlank {
+                    addr.subLocality?.takeIf { it.isNotBlank() } ?: areaText
+                }
+
+                runOnUiThread {
+                    streetText = roadCandidate
+                    areaText = areaCandidate
+                    binding.etStreet.setText(streetText)
+                    binding.etArea.setText(areaText)
+                    refreshOverlayText()
+                }
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private fun parseManualDate(raw: String): Date? {
@@ -477,6 +541,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener, LocationListener 
         }
         syncInputsFromState()
         refreshOverlayText()
+        reverseGeocodeLocation(lat, lng)
     }
 
     private fun syncInputsFromState() {
