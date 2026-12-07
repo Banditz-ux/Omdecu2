@@ -124,14 +124,23 @@
                 android:id="@+id/cbLiveClock"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Waktu Berjalan Otomatis (Live)"
+                android:checked="true"
+                android:text="Waktu Tetap Berjalan Hidup (Mode Fake &amp; Real)"
+                android:textColor="#FFFFFF" />
+
+            <CheckBox
+                android:id="@+id/cbUseRealGps"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Ikuti GPS Asli HP (Otomatis Mati Saat Terapkan Fake)"
                 android:textColor="#FFFFFF" />
 
             <CheckBox
                 android:id="@+id/cbAutoCoords"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Koordinat Berjalan Otomatis &amp; Map Mengikuti"
+                android:checked="true"
+                android:text="Koordinat Hidup &amp; Map Mengikuti"
                 android:textColor="#FFFFFF" />
 
             <CheckBox
@@ -250,7 +259,7 @@
                 android:id="@+id/btnApplyManual"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Terapkan Data Manual" />
+                android:text="Terapkan Data Fake (Waktu &amp; Koordinat Tetap Hidup)" />
 
             <TextView
                 android:layout_width="wrap_content"
