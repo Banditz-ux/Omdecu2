@@ -1,15 +1,17 @@
 package com.example.faketimestampgallery
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
 import android.util.AttributeSet
 import android.view.View
+import kotlin.math.abs
 import kotlin.math.min
-import kotlin.math.sqrt
 
 class TimestampMapOverlayView @JvmOverloads constructor(
     context: Context,
@@ -20,6 +22,8 @@ class TimestampMapOverlayView @JvmOverloads constructor(
     private var lng: Double = 107.4629
     private var streetLabel: String = "Jl. Kampung Baru Timur"
     private var subLabel: String = "Cikampek"
+
+    private val pinBitmap: Bitmap? by lazy { loadPinBitmapFromAssets() }
 
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#F4F2ED")
@@ -70,27 +74,8 @@ class TimestampMapOverlayView @JvmOverloads constructor(
         isFakeBoldText = true
     }
 
-    private val pinShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#38000000")
-        style = Paint.Style.FILL
-    }
-
-    private val pinBodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#E32619")
-        style = Paint.Style.FILL
-    }
-
-    private val pinBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#A8180E")
-        style = Paint.Style.STROKE
-        strokeWidth = 2.2f
-        strokeJoin = Paint.Join.ROUND
-        strokeCap = Paint.Cap.ROUND
-    }
-
-    private val pinHolePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#9C160D")
-        style = Paint.Style.FILL
+    private val pinPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        isFilterBitmap = true
     }
 
     private val googleLogoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -105,6 +90,48 @@ class TimestampMapOverlayView @JvmOverloads constructor(
         if (!street.isNullOrBlank()) streetLabel = street
         if (!area.isNullOrBlank()) subLabel = area
         invalidate()
+    }
+
+    private fun loadPinBitmapFromAssets(): Bitmap? {
+        return try {
+            context.assets.open("pin_marker.png").use { stream ->
+                val raw = BitmapFactory.decodeStream(stream) ?: return null
+                val mutable = raw.copy(Bitmap.Config.ARGB_8888, true)
+                if (mutable != raw) raw.recycle()
+
+                // Crop area tengah tempat pin merah berada lalu hapus warna latar terang/krem di sekitarnya
+                val cropLeft = (mutable.width * 0.08f).toInt().coerceAtLeast(0)
+                val cropTop = (mutable.height * 0.16f).toInt().coerceAtLeast(0)
+                val cropW = (mutable.width * 0.84f).toInt().coerceAtLeast(1).coerceAtMost(mutable.width - cropLeft)
+                val cropH = (mutable.height * 0.78f).toInt().coerceAtLeast(1).coerceAtMost(mutable.height - cropTop)
+
+                val cropped = Bitmap.createBitmap(mutable, cropLeft, cropTop, cropW, cropH)
+                if (cropped != mutable) mutable.recycle()
+
+                val pixels = IntArray(cropW * cropH)
+                cropped.getPixels(pixels, 0, cropW, 0, 0, cropW, cropH)
+
+                for (i in pixels.indices) {
+                    val c = pixels[i]
+                    val r = Color.red(c)
+                    val g = Color.green(c)
+                    val b = Color.blue(c)
+                    // Jika bukan nuansa merah pin, jadikan transparan
+                    val isReddish = r > 125 && (r - g) > 45 && (r - b) > 45
+                    if (!isReddish) {
+                        val brightness = (r + g + b) / 3
+                        if (brightness > 140 || abs(r - g) < 35) {
+                            pixels[i] = Color.TRANSPARENT
+                        }
+                    }
+                }
+
+                cropped.setPixels(pixels, 0, cropW, 0, 0, cropW, cropH)
+                cropped
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -152,38 +179,16 @@ class TimestampMapOverlayView @JvmOverloads constructor(
 
         canvas.restore()
 
-        // Pin tetesan air yang simetris & mulus
-        val cx = w * 0.50f
-        val cy = h * 0.45f
-        val r = min(w, h) * 0.115f
-        val tipY = cy + r * 2.1f
-
-        canvas.drawOval(
-            RectF(cx - r * 0.45f, tipY - r * 0.08f, cx + r * 0.45f, tipY + r * 0.22f),
-            pinShadowPaint
-        )
-
-        // Titik singgung garis singgung dari ujung lancip (cx, tipY) ke lingkaran (cx, cy, r)
-        val dy = tipY - cy
-        val sinTheta = r / dy
-        val cosTheta = sqrt((1f - sinTheta * sinTheta).coerceAtLeast(0.01f))
-        val tanX = r * cosTheta
-        val tanY = cy + r * sinTheta
-
-        val startDeg = Math.toDegrees(Math.atan2((tanY - cy).toDouble(), (-tanX).toDouble())).toFloat()
-        val sweepDeg = 360f - 2f * (startDeg - 180f)
-
-        val dropPath = Path().apply {
-            moveTo(cx, tipY)
-            quadTo(cx + tanX * 1.02f, (tanY + tipY) * 0.53f, cx + tanX, tanY)
-            arcTo(RectF(cx - r, cy - r, cx + r, cy + r), startDeg, -sweepDeg, false)
-            quadTo(cx - tanX * 1.02f, (tanY + tipY) * 0.53f, cx, tipY)
-            close()
+        // Gambar pin dari aset pin_marker.png tepat di tengah peta
+        val pin = pinBitmap
+        if (pin != null && !pin.isRecycled) {
+            val pinH = min(w, h) * 0.44f
+            val aspect = pin.width.toFloat() / pin.height.coerceAtLeast(1).toFloat()
+            val pinW = pinH * aspect
+            val left = (w - pinW) * 0.5f
+            val top = (h - pinH) * 0.46f
+            canvas.drawBitmap(pin, null, RectF(left, top, left + pinW, top + pinH), pinPaint)
         }
-
-        canvas.drawPath(dropPath, pinBodyPaint)
-        canvas.drawPath(dropPath, pinBorderPaint)
-        canvas.drawCircle(cx, cy, r * 0.35f, pinHolePaint)
 
         canvas.drawText("Google", 12f, h - 12f, googleLogoPaint)
     }
