@@ -10,6 +10,7 @@
         android:id="@+id/canvasContainer"
         android:layout_width="0dp"
         android:layout_height="0dp"
+        android:background="#000000"
         app:layout_constraintTop_toTopOf="parent"
         app:layout_constraintBottom_toTopOf="@+id/controlPanel"
         app:layout_constraintStart_toStartOf="parent"
@@ -255,7 +256,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
-                android:text="Posisi Cepat (atau geser langsung dengan jari di foto)"
+                android:text="Posisi Cepat (atau geser langsung dengan jari di foto/video)"
                 android:textColor="#FFD54F"
                 android:textStyle="bold" />
 
