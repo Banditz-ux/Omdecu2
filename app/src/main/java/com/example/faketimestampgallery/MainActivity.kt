@@ -1,7 +1,9 @@
 package com.example.faketimestampgallery
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ContentValues
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -9,6 +11,9 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -29,6 +34,7 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import com.example.faketimestampgallery.databinding.ActivityMainBinding
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -37,10 +43,11 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
-class MainActivity : AppCompatActivity(), SensorEventListener {
+class MainActivity : AppCompatActivity(), SensorEventListener, LocationListener {
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var sensorManager: SensorManager
+    private lateinit var locationManager: LocationManager
 
     private var lat = -6.4061
     private var lng = 107.4629
@@ -54,6 +61,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private var ownerText = "Dery Kusuma Putra"
 
     private var currentVideoUri: Uri? = null
+    private var liveClockMillis: Long = System.currentTimeMillis()
+    private var isEditingDateText = false
 
     private var lastAccelTs = 0L
     private val rotationMatrix = FloatArray(9)
@@ -71,21 +80,37 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         "Bawah Kanan"
     )
 
+    private val locationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (granted && binding.cbUseRealGps.isChecked) {
+            startRealGpsUpdates()
+        } else if (!granted) {
+            binding.cbUseRealGps.isChecked = false
+            Toast.makeText(this, "Izin lokasi GPS ditolak", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private val clockRunnable = object : Runnable {
         override fun run() {
             var changed = false
 
             if (binding.cbLiveClock.isChecked) {
-                binding.etCustomDateTime.setText(indoDateFormatter.format(Date()))
+                liveClockMillis += 1000L
+                if (!isEditingDateText && !binding.etCustomDateTime.hasFocus()) {
+                    binding.etCustomDateTime.setText(indoDateFormatter.format(Date(liveClockMillis)))
+                }
                 changed = true
             }
 
-            if (binding.cbAutoCoords.isChecked) {
+            if (binding.cbAutoCoords.isChecked && !binding.cbUseRealGps.isChecked) {
                 val rad = Math.toRadians(azimuthDeg.toDouble())
                 val stepMeters = 1.5
                 lat += (stepMeters / 111_320.0) * cos(rad)
                 lng += (stepMeters / (111_320.0 * cos(Math.toRadians(lat)))) * sin(rad)
-                if (speedKmh < 5.0) speedKmh = 5.4
+                if (speedKmh < 4.5) speedKmh = 5.4
                 syncInputsFromState()
                 changed = true
             }
@@ -132,17 +157,20 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         setContentView(binding.root)
 
         sensorManager = getSystemService(SENSOR_SERVICE) as SensorManager
+        locationManager = getSystemService(LOCATION_SERVICE) as LocationManager
 
         binding.tvOverlayInfo.elevation = 10f
         binding.mapOverlay.elevation = 10f
         binding.ivLogoOverlay.elevation = 10f
         binding.compassOverlay.elevation = 10f
 
+        liveClockMillis = System.currentTimeMillis()
+        binding.etCustomDateTime.setText(indoDateFormatter.format(Date(liveClockMillis)))
+
         setupPositionControls()
         setupFreeDragControls()
         setupControls()
 
-        binding.etCustomDateTime.setText(indoDateFormatter.format(Date()))
         syncInputsFromState()
         refreshOverlayText()
         enforceLicenseGate()
@@ -172,7 +200,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
         val dialog = AlertDialog.Builder(this)
             .setTitle("Aktivasi Lisensi")
-            .setMessage("$infoMessage\n\nDevice ID:$devId")
+            .setMessage("$infoMessage\n\nDevice ID: $devId")
             .setView(input)
             .setCancelable(false)
             .setPositiveButton("Aktifkan", null)
@@ -291,7 +319,23 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         binding.btnPickLogo.setOnClickListener { pickLogoLauncher.launch("image/*") }
         binding.btnSaveResult.setOnClickListener { saveCanvasToGallery() }
 
+        binding.cbUseRealGps.setOnCheckedChangeListener { _, checked ->
+            if (checked) {
+                requestOrStartGps()
+            } else {
+                stopRealGpsUpdates()
+            }
+        }
+
         binding.btnApplyManual.setOnClickListener {
+            binding.cbUseRealGps.isChecked = false
+            stopRealGpsUpdates()
+
+            val parsedDate = parseManualDate(binding.etCustomDateTime.text.toString().trim())
+            if (parsedDate != null) {
+                liveClockMillis = parsedDate.time
+            }
+
             lat = binding.etLat.text.toString().replace(",", ".").toDoubleOrNull() ?: lat
             lng = binding.etLng.text.toString().replace(",", ".").toDoubleOrNull() ?: lng
             speedKmh = binding.etSpeed.text.toString().replace(",", ".").toDoubleOrNull() ?: speedKmh
@@ -302,7 +346,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             if (binding.etAccuracy.text.isNotBlank()) accuracyText = binding.etAccuracy.text.toString().trim()
             if (binding.etUserName.text.isNotBlank()) ownerText = binding.etUserName.text.toString().trim()
 
+            isEditingDateText = false
+            syncInputsFromState()
             refreshOverlayText()
+            Toast.makeText(this, "Data fake diterapkan (waktu & koordinat tetap hidup)", Toast.LENGTH_SHORT).show()
         }
 
         binding.sbTextSize.setOnSeekBarChangeListener(simpleSeekBar { progress ->
@@ -337,6 +384,101 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         })
     }
 
+    private fun parseManualDate(raw: String): Date? {
+        if (raw.isBlank()) return null
+        val patterns = listOf(
+            "EEEE, dd MMMM yyyy HH:mm:ss",
+            "dd MMMM yyyy HH:mm:ss",
+            "yyyy-MM-dd HH:mm:ss",
+            "dd/MM/yyyy HH:mm:ss",
+            "HH:mm:ss"
+        )
+        for (p in patterns) {
+            try {
+                val sdf = SimpleDateFormat(p, Locale("id", "ID")).apply { isLenient = true }
+                val parsed = sdf.parse(raw)
+                if (parsed != null) {
+                    if (p == "HH:mm:ss") {
+                        val currentCal = java.util.Calendar.getInstance().apply { timeInMillis = liveClockMillis }
+                        val timeCal = java.util.Calendar.getInstance().apply { time = parsed }
+                        currentCal.set(java.util.Calendar.HOUR_OF_DAY, timeCal.get(java.util.Calendar.HOUR_OF_DAY))
+                        currentCal.set(java.util.Calendar.MINUTE, timeCal.get(java.util.Calendar.MINUTE))
+                        currentCal.set(java.util.Calendar.SECOND, timeCal.get(java.util.Calendar.SECOND))
+                        return currentCal.time
+                    }
+                    return parsed
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return null
+    }
+
+    private fun requestOrStartGps() {
+        val fineGranted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val coarseGranted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (fineGranted || coarseGranted) {
+            startRealGpsUpdates()
+        } else {
+            locationPermissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startRealGpsUpdates() {
+        try {
+            val lastKnown = locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+                ?: locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+            lastKnown?.let { onLocationChanged(it) }
+
+            if (locationManager.allProviders.contains(LocationManager.GPS_PROVIDER)) {
+                locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1500L, 1f, this)
+            }
+            if (locationManager.allProviders.contains(LocationManager.NETWORK_PROVIDER)) {
+                locationManager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 2000L, 2f, this)
+            }
+            Toast.makeText(this, "GPS asli HP aktif", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Gagal mengakses GPS: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun stopRealGpsUpdates() {
+        try {
+            locationManager.removeUpdates(this)
+        } catch (_: Exception) {
+        }
+    }
+
+    override fun onLocationChanged(location: Location) {
+        if (!binding.cbUseRealGps.isChecked) return
+        lat = location.latitude
+        lng = location.longitude
+        if (location.hasSpeed()) {
+            speedKmh = (location.speed * 3.6).toDouble()
+        }
+        if (location.hasAltitude()) {
+            altitudeM = location.altitude
+        }
+        if (location.hasAccuracy()) {
+            accuracyText = String.format(Locale("id", "ID"), "%.2f", location.accuracy)
+        }
+        syncInputsFromState()
+        refreshOverlayText()
+    }
+
     private fun syncInputsFromState() {
         binding.etLat.setText(String.format(Locale.US, "%.4f", lat))
         binding.etLng.setText(String.format(Locale.US, "%.4f", lng))
@@ -353,8 +495,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     }
 
     private fun refreshOverlayText() {
-        val dt = binding.etCustomDateTime.text.toString().ifBlank {
-            indoDateFormatter.format(Date())
+        val dt = if (binding.cbLiveClock.isChecked) {
+            indoDateFormatter.format(Date(liveClockMillis))
+        } else {
+            binding.etCustomDateTime.text.toString().ifBlank {
+                indoDateFormatter.format(Date(liveClockMillis))
+            }
         }
         val speedFmt = String.format(Locale("id", "ID"), "%.1f", speedKmh)
         val altFmt = String.format(Locale("id", "ID"), "%.1f", altitudeM)
@@ -386,6 +532,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             }
 
             Sensor.TYPE_LINEAR_ACCELERATION -> {
+                if (binding.cbUseRealGps.isChecked) return
                 val now = event.timestamp
                 if (lastAccelTs != 0L) {
                     val dtSec = ((now - lastAccelTs) / 1_000_000_000.0).coerceIn(0.0, 0.5)
@@ -478,6 +625,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         if (binding.vvGalleryVideo.visibility == View.VISIBLE) {
             binding.vvGalleryVideo.start()
         }
+        if (binding.cbUseRealGps.isChecked) {
+            requestOrStartGps()
+        }
         handler.post(clockRunnable)
         sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)?.also {
             sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_UI)
@@ -492,6 +642,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         if (binding.vvGalleryVideo.visibility == View.VISIBLE) {
             binding.vvGalleryVideo.pause()
         }
+        stopRealGpsUpdates()
         handler.removeCallbacks(clockRunnable)
         sensorManager.unregisterListener(this)
     }
